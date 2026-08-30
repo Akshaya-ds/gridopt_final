@@ -1,0 +1,8 @@
+{
+  "name": "GRIDOPT-AI",
+  "description": "Intelligent electricity-grid planning and optimization platform featuring demand forecasting, renewable analysis, unit commitment dispatch, battery storage optimization, and what-if scenario simulation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
