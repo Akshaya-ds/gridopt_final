@@ -1,4 +1,4 @@
-import express from 'express';
+﻿import express from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { DEFAULT_GENERATORS, DEFAULT_BATTERY } from './server/data';
@@ -13,99 +13,77 @@ import { spawn } from 'child_process';
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
+  const isProduction = process.env.NODE_ENV === 'production';
 
   app.use(express.json());
 
-  // REST API Routes
-
-  // Health check
   app.get('/api/health', (req, res) => {
     res.json({ status: 'ok', service: 'GRIDOPT-AI Backend' });
   });
 
-  // 1. Demand Forecast API
   app.get('/api/forecast', (req, res) => {
     try {
       const modifier = req.query.modifier ? parseFloat(req.query.modifier as string) : 1.0;
-      const data = generateDemandForecast(isNaN(modifier) ? 1.0 : modifier);
-      res.json(data);
+      res.json(generateDemandForecast(isNaN(modifier) ? 1.0 : modifier));
     } catch (err: any) {
       res.status(500).json({ error: 'Failed to generate demand forecast', message: err.message });
     }
   });
 
-  // 2. Renewables API
   app.get('/api/renewables', (req, res) => {
     try {
       const solarMod = req.query.solar ? parseFloat(req.query.solar as string) : 1.0;
       const windMod = req.query.wind ? parseFloat(req.query.wind as string) : 1.0;
       const hydroMod = req.query.hydro ? parseFloat(req.query.hydro as string) : 1.0;
-      const data = generateRenewablesData(
+      res.json(generateRenewablesData(
         isNaN(solarMod) ? 1.0 : solarMod,
         isNaN(windMod) ? 1.0 : windMod,
         isNaN(hydroMod) ? 1.0 : hydroMod
-      );
-      res.json(data);
+      ));
     } catch (err: any) {
       res.status(500).json({ error: 'Failed to generate renewable analysis', message: err.message });
     }
   });
 
-  // 3. Generator Dataset API
   app.get('/api/generators', (req, res) => {
     res.json({ generators: DEFAULT_GENERATORS });
   });
 
-  // 4. Battery Dataset API
   app.get('/api/battery', (req, res) => {
     res.json({ battery: DEFAULT_BATTERY });
   });
 
-  // 5. Optimizer API
   app.post('/api/optimize', (req, res) => {
     try {
       const { forecast, renewables, generators, battery, carbonTaxPerTon } = req.body;
-
       const fData = forecast || generateDemandForecast(1.0).forecast;
       const rData = renewables || generateRenewablesData(1.0, 1.0, 1.0).renewables;
-      const gData = generators || DEFAULT_GENERATORS;
-      const bData = battery || DEFAULT_BATTERY;
 
       const optResult = runOptimization({
         forecast: fData,
         renewables: rData,
-        generators: gData,
-        battery: bData,
+        generators: generators || DEFAULT_GENERATORS,
+        battery: battery || DEFAULT_BATTERY,
         carbonTaxPerTon: carbonTaxPerTon || 0,
       });
 
       const gridIntelligence = computeGridIntelligence(
-        optResult.dispatch,
-        optResult.summary,
-        optResult.generators
+        optResult.dispatch, optResult.summary, optResult.generators
       );
-
       const explanations = generateGridExplanations(
-        optResult.dispatch,
-        optResult.summary,
-        optResult.generators
+        optResult.dispatch, optResult.summary, optResult.generators
       );
 
-      res.json({
-        ...optResult,
-        gridIntelligence,
-        explanations,
-      });
+      res.json({ ...optResult, gridIntelligence, explanations });
     } catch (err: any) {
       res.status(500).json({
-        error: 'Optimization could not be completed. Please check the scenario inputs and try again.',
+        error: 'Optimization could not be completed.',
         details: err.message,
       });
     }
   });
 
-  // 6. Grid Intelligence API
   app.get('/api/grid-intelligence', (req, res) => {
     try {
       const f = generateDemandForecast(1.0).forecast;
@@ -118,46 +96,32 @@ async function startServer() {
       });
 
       const gridIntelligence = computeGridIntelligence(
-        optResult.dispatch,
-        optResult.summary,
-        optResult.generators
+        optResult.dispatch, optResult.summary, optResult.generators
       );
-
       const explanations = generateGridExplanations(
-        optResult.dispatch,
-        optResult.summary,
-        optResult.generators
+        optResult.dispatch, optResult.summary, optResult.generators
       );
 
-      res.json({
-        gridIntelligence,
-        summary: optResult.summary,
-        explanations,
-      });
+      res.json({ gridIntelligence, summary: optResult.summary, explanations });
     } catch (err: any) {
       res.status(500).json({ error: 'Failed to compute grid intelligence', message: err.message });
     }
   });
 
-  // 7. What-If Simulator API
   app.post('/api/simulate', (req, res) => {
     try {
       const params: SimulationParams = req.body || {};
-      const simulation = runSimulation(params);
-      res.json(simulation);
+      res.json(runSimulation(params));
     } catch (err: any) {
       res.status(500).json({
-        error: 'Simulation could not be completed. Please adjust the input scenario and try again.',
+        error: 'Simulation could not be completed.',
         details: err.message,
       });
     }
   });
 
-  // 8. Quantum Optimization API – runs genuine QAOA via Python + Qiskit Statevector
   app.post('/api/quantum-optimize', (req, res) => {
     const payload = req.body;
-
-    // Spawn Python quantum optimizer as subprocess
     const pyPath = path.join(process.cwd(), 'server', 'quantum_optimizer.py');
     const python = spawn('python', [pyPath]);
 
@@ -167,15 +131,28 @@ async function startServer() {
     python.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
     python.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
 
-    python.on('close', (code: number) => {
+    python.on('error', (err) => {
+      console.error('Python spawn error:', err);
+      if (!res.headersSent) {
+        res.status(500).json({
+          error: 'Could not start Python quantum optimizer.',
+          details: err.message,
+        });
+      }
+    });
+
+    python.on('close', (code: number | null) => {
       if (code !== 0) {
         console.error('Quantum optimizer error:', stderr);
-        res.status(500).json({
-          error: 'Quantum optimizer process failed.',
-          details: stderr.slice(-2000),
-        });
+        if (!res.headersSent) {
+          res.status(500).json({
+            error: 'Quantum optimizer process failed.',
+            details: stderr.slice(-2000),
+          });
+        }
         return;
       }
+
       try {
         const result = JSON.parse(stdout);
         if (result.error) {
@@ -183,8 +160,11 @@ async function startServer() {
         } else {
           res.json(result);
         }
-      } catch (e: any) {
-        res.status(500).json({ error: 'Failed to parse quantum optimizer output', details: stdout.slice(-1000) });
+      } catch {
+        res.status(500).json({
+          error: 'Failed to parse quantum optimizer output.',
+          details: stdout.slice(-1000),
+        });
       }
     });
 
@@ -192,18 +172,34 @@ async function startServer() {
     python.stdin.end();
   });
 
-  const vite = await createViteServer({
-    server: {
-      middlewareMode: true,
-    },
-    appType: 'spa',
-  });
+  if (isProduction) {
+    const distPath = path.join(process.cwd(), 'dist');
+    app.use(express.static(distPath));
 
-  app.use(vite.middlewares);
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/api/')) {
+        return res.status(404).json({ error: 'API endpoint not found' });
+      }
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+
+    console.log('Production mode: Serving frontend from dist/');
+  } else {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+    console.log('Development mode: Vite middleware enabled');
+  }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`⚡ GRIDOPT-AI Server running on port ${PORT}`);
+    console.log(`GRIDOPT-AI Server running on port ${PORT}`);
+    console.log(`Environment: ${isProduction ? 'Production' : 'Development'}`);
   });
 }
 
-startServer();
+startServer().catch((error) => {
+  console.error('Failed to start GRIDOPT-AI server:', error);
+  process.exit(1);
+});
