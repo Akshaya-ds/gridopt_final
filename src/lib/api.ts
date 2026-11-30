@@ -9,6 +9,8 @@ import {
   BatteryConfig,
   SimulationParams,
   SimulationComparison,
+  QuantumScenarioPayload,
+  QuantumOptResult,
 } from '../types';
 
 export interface OptimizeApiResponse {
@@ -123,6 +125,19 @@ export const api = {
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.error || 'Simulation failed');
+    }
+    return res.json();
+  },
+
+  async runQuantumOptimization(payload: QuantumScenarioPayload): Promise<QuantumOptResult> {
+    const res = await fetch('/api/quantum-optimize', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Quantum optimization failed');
     }
     return res.json();
   },

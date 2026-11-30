@@ -9,6 +9,7 @@ import { computeGridIntelligence } from './server/gridIntelligence';
 import { generateGridExplanations } from './server/explainer';
 import { runSimulation } from './server/simulator';
 import { SimulationParams } from './src/types';
+import { spawn } from 'child_process';
 
 async function startServer() {
   const app = express();
@@ -152,20 +153,53 @@ async function startServer() {
     }
   });
 
-  // Vite middleware for development
-  if (process.env.NODE_ENV !== 'production') {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
+  // 8. Quantum Optimization API – runs genuine QAOA via Python + Qiskit Statevector
+  app.post('/api/quantum-optimize', (req, res) => {
+    const payload = req.body;
+
+    // Spawn Python quantum optimizer as subprocess
+    const pyPath = path.join(process.cwd(), 'server', 'quantum_optimizer.py');
+    const python = spawn('python', [pyPath]);
+
+    let stdout = '';
+    let stderr = '';
+
+    python.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
+    python.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+
+    python.on('close', (code: number) => {
+      if (code !== 0) {
+        console.error('Quantum optimizer error:', stderr);
+        res.status(500).json({
+          error: 'Quantum optimizer process failed.',
+          details: stderr.slice(-2000),
+        });
+        return;
+      }
+      try {
+        const result = JSON.parse(stdout);
+        if (result.error) {
+          res.status(500).json({ error: result.error, details: result.traceback });
+        } else {
+          res.json(result);
+        }
+      } catch (e: any) {
+        res.status(500).json({ error: 'Failed to parse quantum optimizer output', details: stdout.slice(-1000) });
+      }
     });
-    app.use(vite.middlewares);
-  } else {
-    const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
-    });
-  }
+
+    python.stdin.write(JSON.stringify(payload));
+    python.stdin.end();
+  });
+
+  const vite = await createViteServer({
+    server: {
+      middlewareMode: true,
+    },
+    appType: 'spa',
+  });
+
+  app.use(vite.middlewares);
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`⚡ GRIDOPT-AI Server running on port ${PORT}`);

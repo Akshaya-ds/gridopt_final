@@ -7,15 +7,12 @@ import {
   Sliders,
   Cpu,
   RefreshCw,
-  Clock,
   Layers,
   Sparkles,
-  ShieldCheck,
   AlertTriangle,
-  FileSpreadsheet,
-  Activity,
-  Smile,
   Compass,
+  Atom,
+  GitCompare,
 } from 'lucide-react';
 
 import {
@@ -27,6 +24,7 @@ import {
   GeneratorConfig,
   BatteryConfig,
   ExplanationItem,
+  SavedScenario,
 } from './types';
 import { api } from './lib/api';
 
@@ -40,14 +38,26 @@ import { SimulatorView } from './components/SimulatorView';
 import { GenerationDispatchChart } from './components/EnergyCharts';
 import { GeneratorCard } from './components/GeneratorCard';
 import { BatteryVisual } from './components/BatteryVisual';
+import { QuantumScenarioBuilder } from './components/QuantumScenarioBuilder';
+import { ScenarioComparison } from './components/ScenarioComparison';
 
 type AppViewMode = 'simple' | 'advanced';
-type TabType = 'overview' | 'forecast' | 'intelligence' | 'optimization' | 'simulator';
+type TabType = 'overview' | 'forecast' | 'intelligence' | 'optimization' | 'simulator' | 'quantum' | 'compare';
+
+const NAV_TABS = [
+  { id: 'overview' as TabType, label: 'Grid Overview', icon: Layers },
+  { id: 'forecast' as TabType, label: 'Forecast & Renewables', icon: TrendingUp },
+  { id: 'intelligence' as TabType, label: 'Grid Intelligence', icon: Brain },
+  { id: 'optimization' as TabType, label: 'Optimization & Dispatch', icon: Cpu },
+  { id: 'simulator' as TabType, label: 'What-If Simulator', icon: Sliders },
+  { id: 'quantum' as TabType, label: 'Quantum Optimizer', icon: Atom, highlight: true },
+  { id: 'compare' as TabType, label: 'Scenario Comparison', icon: GitCompare },
+];
 
 export default function App() {
   const [viewMode, setViewMode] = useState<AppViewMode>('simple');
   const [activeTab, setActiveTab] = useState<TabType>('overview');
-  const [selectedHour, setSelectedHour] = useState<number>(12); // default to midday solar peak
+  const [selectedHour, setSelectedHour] = useState<number>(12);
 
   // Main Data States
   const [forecast, setForecast] = useState<HourlyForecastItem[]>([]);
@@ -61,13 +71,15 @@ export default function App() {
   const [battery, setBattery] = useState<BatteryConfig | null>(null);
   const [explanations, setExplanations] = useState<ExplanationItem[]>([]);
 
-  // Loading & Error States
+  // Saved scenarios for comparison
+  const [savedScenarios, setSavedScenarios] = useState<SavedScenario[]>([]);
+
+  // Loading & Error
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string>(new Date().toLocaleTimeString());
 
-  // Initial Load
   const fetchAllData = async (silent = false) => {
     if (!silent) setIsLoading(true);
     else setIsRefreshing(true);
@@ -102,37 +114,20 @@ export default function App() {
     }
   };
 
-  // Quick scenario handler for Simple View
   const handleQuickScenario = async (scenario: string) => {
     setIsRefreshing(true);
     try {
-      let solarMod = 1.0;
-      let windMod = 1.0;
-      let demandMod = 1.0;
-      let batteryMod = 1.0;
-
-      if (scenario === 'sunny') {
-        solarMod = 1.4;
-      } else if (scenario === 'windy') {
-        windMod = 1.5;
-      } else if (scenario === 'heatwave') {
-        demandMod = 1.25;
-        solarMod = 1.1;
-      } else if (scenario === 'bigbattery') {
-        batteryMod = 2.0;
-      }
+      let solarMod = 1.0, windMod = 1.0, demandMod = 1.0, batteryMod = 1.0;
+      if (scenario === 'sunny') solarMod = 1.4;
+      else if (scenario === 'windy') windMod = 1.5;
+      else if (scenario === 'heatwave') { demandMod = 1.25; solarMod = 1.1; }
+      else if (scenario === 'bigbattery') batteryMod = 2.0;
 
       const res = await api.runSimulation({
-        demandModifier: demandMod,
-        solarModifier: solarMod,
-        windModifier: windMod,
-        hydroModifier: 1.0,
-        batteryCapacityModifier: batteryMod,
-        disabledGenerators: [],
-        carbonTaxPerTon: 0,
-        scenarioName: scenario,
+        demandModifier: demandMod, solarModifier: solarMod, windModifier: windMod,
+        hydroModifier: 1.0, batteryCapacityModifier: batteryMod,
+        disabledGenerators: [], carbonTaxPerTon: 0, scenarioName: scenario,
       });
-
       setDispatch(res.scenarioDispatch);
       setSummary(res.scenarioSummary);
       setLastUpdated(new Date().toLocaleTimeString());
@@ -143,69 +138,70 @@ export default function App() {
     }
   };
 
-  useEffect(() => {
-    fetchAllData();
-  }, []);
+  useEffect(() => { fetchAllData(); }, []);
+
+  const handleScenarioSaved = (s: SavedScenario) => {
+    setSavedScenarios(prev => [...prev, s]);
+    setActiveTab('compare');
+  };
+
+  const handleDeleteScenario = (id: string) => {
+    setSavedScenarios(prev => prev.filter(s => s.id !== id));
+  };
 
   return (
-    <div className="min-h-screen bg-[#FDFCF8] text-slate-900 flex flex-col font-sans selection:bg-blue-500 selection:text-white">
-      {/* Top Header Bar with Mode Switcher */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/60 shadow-2xs">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[#F8F9FC] text-slate-900 flex flex-col font-sans selection:bg-blue-500 selection:text-white">
+
+      {/* ── Top Header ── */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/60 shadow-sm">
+        <div className="max-w-screen-xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between h-16">
-            {/* Logo & Brand Identity */}
+
+            {/* Logo */}
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-blue-600 via-sky-500 to-emerald-400 flex items-center justify-center text-white shadow-xs">
+              <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-blue-600 via-indigo-500 to-violet-500 flex items-center justify-center text-white shadow-sm">
                 <Zap className="w-5 h-5 fill-white" />
               </div>
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-extrabold text-lg tracking-tight text-slate-900">
                     GRIDOPT<span className="text-blue-600">-AI</span>
                   </span>
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wide uppercase bg-emerald-100/80 text-emerald-800 border border-emerald-200/80">
-                    MIP Solved • Clean Grid
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wide uppercase bg-indigo-100/80 text-indigo-800 border border-indigo-200/80">
+                    Quantum · QUBO · QAOA
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-500 hidden sm:block">
-                  Intelligent Electricity-Grid Planning & Unit Commitment Optimizer
+                  Quantum-Enhanced Renewable Energy Optimization & Unit Commitment
                 </p>
               </div>
             </div>
 
-            {/* Mode Switcher & Re-run Button */}
+            {/* Controls */}
             <div className="flex items-center gap-3">
-              {/* Dual Mode Switcher Pill */}
-              <div className="flex items-center bg-[#F7F5F0] p-1 rounded-2xl border border-slate-200/60 shadow-inner">
+              {/* Mode switch */}
+              <div className="flex items-center bg-slate-100 p-1 rounded-2xl border border-slate-200">
                 <button
                   onClick={() => setViewMode('simple')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                    viewMode === 'simple'
-                      ? 'bg-white text-blue-600 shadow-xs ring-1 ring-slate-200/60'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${viewMode === 'simple' ? 'bg-white text-blue-600 shadow-sm ring-1 ring-slate-200' : 'text-slate-600 hover:text-slate-900'}`}
                 >
                   <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                  <span>Simple & Friendly</span>
+                  <span>Simple</span>
                 </button>
                 <button
                   onClick={() => setViewMode('advanced')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                    viewMode === 'advanced'
-                      ? 'bg-white text-blue-600 shadow-xs ring-1 ring-slate-200/60'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${viewMode === 'advanced' ? 'bg-white text-blue-600 shadow-sm ring-1 ring-slate-200' : 'text-slate-600 hover:text-slate-900'}`}
                 >
                   <Compass className="w-3.5 h-3.5 text-indigo-500" />
-                  <span>Deep Engineering</span>
+                  <span>Advanced</span>
                 </button>
               </div>
 
+              {/* Re-run */}
               <button
                 onClick={() => fetchAllData(true)}
                 disabled={isRefreshing || isLoading}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-2xl text-xs font-bold bg-white border border-slate-200/60 text-slate-700 hover:bg-[#FAF8F5] hover:text-blue-600 shadow-2xs transition-colors disabled:opacity-50"
-                title="Refresh optimization solutions"
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-2xl text-xs font-bold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 hover:text-blue-600 shadow-sm transition-colors disabled:opacity-50"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-blue-600' : ''}`} />
                 <span className="hidden sm:inline">{isRefreshing ? 'Optimizing...' : 'Re-Run'}</span>
@@ -213,35 +209,40 @@ export default function App() {
             </div>
           </div>
 
-          {/* Secondary Navigation Tabs (Shown in Deep Engineering mode) */}
+          {/* ── Secondary Nav (Advanced Mode) ── */}
           {viewMode === 'advanced' && (
             <motion.nav
               initial={{ opacity: 0, y: -5 }}
               animate={{ opacity: 1, y: 0 }}
-              className="flex items-center space-x-1.5 overflow-x-auto py-2 border-t border-slate-100/80 scrollbar-none"
+              className="flex items-center space-x-1 overflow-x-auto py-2 border-t border-slate-100 scrollbar-none"
             >
-              {[
-                { id: 'overview', label: 'Grid Overview', icon: Layers },
-                { id: 'forecast', label: 'Forecast & Renewables', icon: TrendingUp },
-                { id: 'intelligence', label: 'Grid Intelligence', icon: Brain },
-                { id: 'optimization', label: 'Optimization & Dispatch', icon: Cpu },
-                { id: 'simulator', label: 'What-If Simulator', icon: Sliders },
-              ].map((tab) => {
+              {NAV_TABS.map((tab) => {
                 const Icon = tab.icon;
                 const isActive = activeTab === tab.id;
+                const badge = tab.id === 'compare' && savedScenarios.length > 0
+                  ? savedScenarios.length.toString()
+                  : undefined;
 
                 return (
                   <button
                     key={tab.id}
-                    onClick={() => setActiveTab(tab.id as TabType)}
-                    className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
-                      isActive
-                        ? 'bg-blue-600 text-white shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/60'
-                    }`}
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${isActive
+                      ? tab.highlight
+                        ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm'
+                        : 'bg-blue-600 text-white shadow-sm'
+                      : tab.highlight
+                        ? 'text-indigo-700 hover:bg-indigo-50 hover:text-indigo-900'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                      }`}
                   >
-                    <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                    <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-white' : tab.highlight ? 'text-indigo-500' : 'text-slate-400'}`} />
                     <span>{tab.label}</span>
+                    {badge && (
+                      <span className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded-full ${isActive ? 'bg-white/20 text-white' : 'bg-blue-100 text-blue-700'}`}>
+                        {badge}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -250,38 +251,37 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-        {/* Error Banner if any */}
+      {/* ── Main Content ── */}
+      <main className="flex-1 max-w-screen-xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+        {/* Error banner */}
         {errorMessage && (
-          <div className="bg-red-50/80 border border-red-200/70 rounded-2xl p-4 flex items-center justify-between gap-3 text-xs text-red-700">
+          <div className="bg-red-50 border border-red-200 rounded-2xl p-4 flex items-center justify-between gap-3 text-xs text-red-700">
             <div className="flex items-center gap-2.5">
               <AlertTriangle className="w-5 h-5 text-red-600 shrink-0" />
               <span>{errorMessage}</span>
             </div>
-            <button
-              onClick={() => fetchAllData()}
-              className="px-3 py-1 bg-white border border-red-300 rounded-lg font-semibold hover:bg-red-50 text-red-800 shrink-0"
-            >
+            <button onClick={() => fetchAllData()}
+              className="px-3 py-1 bg-white border border-red-300 rounded-lg font-semibold hover:bg-red-50 text-red-800 shrink-0">
               Retry
             </button>
           </div>
         )}
 
-        {/* Global Loading Spinner for Initial Turn */}
+        {/* Loading spinner */}
         {isLoading ? (
-          <div className="bg-white rounded-3xl border border-slate-200/60 shadow-xs p-16 flex flex-col items-center justify-center space-y-4 text-center">
-            <div className="w-12 h-12 border-4 border-blue-600 border-t-emerald-400 rounded-full animate-spin" />
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-16 flex flex-col items-center justify-center space-y-4 text-center">
+            <div className="w-12 h-12 border-4 border-blue-600 border-t-indigo-400 rounded-full animate-spin" />
             <div>
               <h3 className="font-bold text-slate-800 text-base">Solving 24-Hour Grid Unit Commitment...</h3>
               <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-                Executing machine learning load forecasts, calculating solar/wind penetration, and running Mixed-Integer Linear Programming.
+                Running merit-order dispatch, battery scheduling, and quantum optimization engine warm-up.
               </p>
             </div>
           </div>
         ) : (
           <>
-            {/* VIEW MODE 1: SIMPLE & FRIENDLY */}
+            {/* ── SIMPLE MODE ── */}
             {viewMode === 'simple' && summary && (
               <SimpleModeView
                 dispatch={dispatch}
@@ -290,115 +290,91 @@ export default function App() {
                 currentHour={selectedHour}
                 onHourChange={setSelectedHour}
                 onQuickScenario={handleQuickScenario}
-                onExploreDeep={() => {
-                  setViewMode('advanced');
-                  setActiveTab('optimization');
-                }}
+                onExploreDeep={() => { setViewMode('advanced'); setActiveTab('quantum'); }}
               />
             )}
 
-            {/* VIEW MODE 2: DEEP ENGINEERING */}
+            {/* ── ADVANCED MODE ── */}
             {viewMode === 'advanced' && (
               <>
-                {/* TAB 1: OVERVIEW */}
+                {/* Overview */}
                 {activeTab === 'overview' && summary && (
                   <div className="space-y-6">
-                    {/* Hero Abstract Live Topology Flow */}
-                    <HeroEnergyNetwork
-                      dispatch={dispatch}
-                      generators={generators}
-                      currentHour={selectedHour}
-                      onHourChange={setSelectedHour}
-                    />
-
-                    {/* 6 Core KPI Metrics with Progressive Disclosure */}
+                    <HeroEnergyNetwork dispatch={dispatch} generators={generators} currentHour={selectedHour} onHourChange={setSelectedHour} />
                     <KeyMetricsBar summary={summary} gridIntel={gridIntel || undefined} />
-
-                    {/* Stacked 24h Generation Dispatch Preview */}
-                    <div className="bg-white rounded-3xl border border-slate-200/60 shadow-xs p-6">
-                      <div className="flex items-center justify-between pb-3 mb-2 border-b border-slate-100/80">
+                    <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6">
+                      <div className="flex items-center justify-between pb-3 mb-2 border-b border-slate-100">
                         <div>
-                          <h3 className="font-bold text-slate-900 text-sm">24-Hour Total Generation Dispatch vs Regional Demand</h3>
-                          <span className="text-xs text-slate-500 font-mono">
-                            Zero-carbon Renewables, Battery Injection & Thermal Unit Commitments (MW)
-                          </span>
+                          <h3 className="font-bold text-slate-900 text-sm">24-Hour Generation Dispatch vs Demand</h3>
+                          <span className="text-xs text-slate-500 font-mono">Renewables, Battery & Thermal Commitments (MW)</span>
                         </div>
-                        <button
-                          onClick={() => setActiveTab('optimization')}
-                          className="text-xs font-bold text-blue-600 hover:text-blue-800 underline"
-                        >
-                          View Full Schedule &rarr;
+                        <button onClick={() => setActiveTab('optimization')}
+                          className="text-xs font-bold text-blue-600 hover:text-blue-800 underline">
+                          Full Schedule →
                         </button>
                       </div>
-
                       <GenerationDispatchChart dispatch={dispatch} generators={generators} height={280} />
                     </div>
-
-                    {/* Generator Fleet Status Snapshot */}
-                    <div className="bg-white rounded-3xl border border-slate-200/60 shadow-xs p-6">
-                      <div className="flex items-center justify-between mb-4 pb-2 border-b border-slate-100/80">
+                    <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6">
+                      <div className="flex items-center justify-between mb-4 pb-2 border-b border-slate-100">
                         <div className="flex items-center gap-2">
                           <Cpu className="w-4 h-4 text-blue-600" />
                           <h3 className="font-bold text-slate-900 text-sm">
-                            Thermal Fleet & Battery Storage (Hour {dispatch[selectedHour]?.timeLabel})
+                            Thermal Fleet & Battery (Hour {dispatch[selectedHour]?.timeLabel})
                           </h3>
                         </div>
                         <span className="text-xs font-mono text-slate-500">
-                          Total Capacity: {generators.reduce((sum, g) => sum + g.maxMw, 0)} MW Thermal + {battery?.capacity || 600} MWh BESS
+                          {generators.reduce((s, g) => s + g.maxMw, 0)} MW thermal + {battery?.capacity || 600} MWh BESS
                         </span>
                       </div>
-
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                         {generators.map((gen) => (
-                          <GeneratorCard
-                            key={gen.id}
-                            generator={gen}
-                            currentDispatch={dispatch[selectedHour]}
-                            utilizationPercent={summary.generatorUtilization[gen.id] || 0}
-                          />
+                          <GeneratorCard key={gen.id} generator={gen} currentDispatch={dispatch[selectedHour]}
+                            utilizationPercent={summary?.generatorUtilization[gen.id] || 0} />
                         ))}
                       </div>
                     </div>
                   </div>
                 )}
 
-                {/* TAB 2: FORECAST & RENEWABLES */}
+                {/* Forecast */}
                 {activeTab === 'forecast' && (
-                  <ForecastView
-                    forecast={forecast}
-                    renewables={renewables}
-                    forecastMetrics={forecastMetrics}
-                    renewablesMetrics={renewablesMetrics}
-                  />
+                  <ForecastView forecast={forecast} renewables={renewables} forecastMetrics={forecastMetrics} renewablesMetrics={renewablesMetrics} />
                 )}
 
-                {/* TAB 3: GRID INTELLIGENCE */}
+                {/* Intelligence */}
                 {activeTab === 'intelligence' && gridIntel && summary && (
-                  <GridIntelligenceView
-                    data={gridIntel}
-                    summary={summary}
-                    explanations={explanations}
-                  />
+                  <GridIntelligenceView data={gridIntel} summary={summary} explanations={explanations} />
                 )}
 
-                {/* TAB 4: OPTIMIZATION & DISPATCH */}
+                {/* Optimization */}
                 {activeTab === 'optimization' && summary && battery && (
                   <OptimizationView
-                    dispatch={dispatch}
-                    summary={summary}
-                    generators={generators}
-                    battery={battery}
-                    explanations={explanations}
-                    selectedHour={selectedHour}
-                    onHourChange={setSelectedHour}
-                    onReoptimize={() => fetchAllData(true)}
-                    isOptimizing={isRefreshing}
+                    dispatch={dispatch} summary={summary} generators={generators} battery={battery}
+                    explanations={explanations} selectedHour={selectedHour} onHourChange={setSelectedHour}
+                    onReoptimize={() => fetchAllData(true)} isOptimizing={isRefreshing}
                   />
                 )}
 
-                {/* TAB 5: WHAT-IF SIMULATOR */}
+                {/* What-If Simulator */}
                 {activeTab === 'simulator' && battery && (
                   <SimulatorView generators={generators} battery={battery} />
+                )}
+
+                {/* ⚛ Quantum Optimizer */}
+                {activeTab === 'quantum' && (
+                  <QuantumScenarioBuilder
+                    savedScenarios={savedScenarios}
+                    onScenarioSaved={handleScenarioSaved}
+                  />
+                )}
+
+                {/* Scenario Comparison */}
+                {activeTab === 'compare' && (
+                  <ScenarioComparison
+                    scenarios={savedScenarios}
+                    onDelete={handleDeleteScenario}
+                  />
                 )}
               </>
             )}
@@ -406,24 +382,24 @@ export default function App() {
         )}
       </main>
 
-      {/* Clean Light Footer */}
-      <footer className="bg-white border-t border-slate-200/60 py-5 mt-auto text-xs text-slate-500">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3">
+      {/* ── Footer ── */}
+      <footer className="bg-white border-t border-slate-200 py-5 mt-auto text-xs text-slate-500">
+        <div className="max-w-screen-xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <div className="w-5 h-5 rounded-lg bg-blue-600 flex items-center justify-center text-white">
+            <div className="w-5 h-5 rounded-lg bg-gradient-to-tr from-blue-600 to-violet-500 flex items-center justify-center text-white">
               <Zap className="w-3 h-3 fill-white" />
             </div>
             <span className="font-bold text-slate-800">GRIDOPT-AI</span>
             <span>•</span>
-            <span>Intelligent Mixed-Integer Grid Optimizer & Forecaster</span>
+            <span>Quantum-Enhanced Unit Commitment</span>
+            <span>•</span>
+            <span className="text-indigo-600 font-semibold">QAOA · QUBO · Ising · Qiskit Statevector</span>
           </div>
           <div className="flex items-center gap-4 text-[11px] font-mono">
             <span className="text-emerald-700 font-semibold flex items-center gap-1">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              100% Demand Served
+              Quantum Simulator Active
             </span>
-            <span>•</span>
-            <span>Horizon: 24h</span>
             <span>•</span>
             <span>Updated: {lastUpdated}</span>
           </div>

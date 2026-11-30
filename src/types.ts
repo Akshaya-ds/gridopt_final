@@ -33,7 +33,7 @@ export interface HourlyForecastItem {
   demand: number;           // MW
   demandLower: number;      // MW
   demandUpper: number;      // MW
-  temperature: number;      // °C
+  temperature: number;      // Â°C
   industrialLoad: number;   // MW
   residentialLoad: number;  // MW
 }
@@ -164,6 +164,91 @@ export interface SimulationParams {
   scenarioName?: string;
 }
 
+// â”€â”€â”€ Quantum Optimization Types â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+export interface QuantumDispatchResult {
+  generator_id: string;
+  generator_name: string;
+  gtype: string;
+  committed: boolean;
+  output_mw: number;
+  cost_usd: number;
+  emissions_t: number;
+}
+
+export interface QuantumOptResult {
+  // Quantum metadata
+  n_qubits: number;
+  qaoa_layers: number;
+  simulator_type: string;
+  qubo_matrix: number[][];
+  ising_h_diag: number[];
+  ising_j_pairs: [number, number, number][];
+  optimal_gamma: number[];
+  optimal_beta: number[];
+  iterations: number;
+  final_energy: number;
+  measurement_counts: Record<string, number>;
+  best_bitstring: string;
+  // Dispatch
+  dispatch: QuantumDispatchResult[];
+  battery_charge_mwh: number;
+  battery_discharge_mwh: number;
+  remaining_battery_mwh: number;
+  total_generation_mwh: number;
+  demand_supplied_mwh: number;
+  unmet_demand_mwh: number;
+  renewable_utilization_pct: number;
+  total_cost_usd: number;
+  total_emissions_t: number;
+  // Classical baseline
+  classical_dispatch: QuantumDispatchResult[];
+  classical_cost_usd: number;
+  classical_emissions_t: number;
+  quantum_vs_classical_cost_pct: number;
+  // Explanation
+  explanation: string;
+  limitation_note: string;
+}
+
+export interface QuantumGeneratorInput {
+  id: string;
+  name: string;
+  type: string;
+  minMw: number;
+  maxMw: number;
+  cost: number;
+  startupCost: number;
+  co2: number;
+  available: number;
+}
+
+export interface QuantumBatteryInput {
+  initialEnergy: number;
+  maxCapacity: number;
+  maxChargeMw: number;
+  maxDischargeMw: number;
+}
+
+export interface QuantumScenarioPayload {
+  demandMw: number;
+  solarMw: number;
+  windMw: number;
+  hydroMw: number;
+  generators: QuantumGeneratorInput[];
+  battery: QuantumBatteryInput;
+  carbonTax: number;
+}
+
+// Saved scenario for comparison
+export interface SavedScenario {
+  id: string;
+  name: string;
+  timestamp: number;
+  payload: QuantumScenarioPayload;
+  result: QuantumOptResult;
+}
+
 export interface SimulationComparison {
   baselineSummary: OptimizationSummary;
   scenarioSummary: OptimizationSummary;
@@ -181,3 +266,4 @@ export interface SimulationComparison {
   };
   scenarioInsights: string[];
 }
+
